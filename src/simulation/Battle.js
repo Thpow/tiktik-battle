@@ -31,9 +31,12 @@ class Battle {
     
     initialize() {
         // Create characters with random positions and velocities
+        const lightsaberColors = this.getUniqueLightsaberColors(this.numCharacters);
+
         for (let i = 0; i < this.numCharacters; i++) {
             const spawnPoint = this.getRandomSpawnPoint();
-            const color = CHARACTER.COLORS[i % CHARACTER.COLORS.length];
+            const baseColor = CHARACTER.COLORS[i % CHARACTER.COLORS.length];
+            const lightsaberColor = lightsaberColors[i] || baseColor;
             
             // Random velocity direction
             const angle = Math.random() * Math.PI * 2;
@@ -43,7 +46,14 @@ class Battle {
                 y: Math.sin(angle) * speed
             };
             
-            const character = new Character(i, spawnPoint.x, spawnPoint.y, color, initialVelocity);
+            const character = new Character(
+                i,
+                spawnPoint.x,
+                spawnPoint.y,
+                baseColor,
+                initialVelocity,
+                lightsaberColor
+            );
             this.characters.push(character);
         }
         
@@ -178,6 +188,75 @@ class Battle {
                 survivors: aliveCharacters.map(c => c.getState())
             });
         }
+    }
+    
+    getUniqueLightsaberColors(count) {
+        const baseColors = [...WEAPONS.SWORD.LIGHTSABER_COLORS];
+        
+        // Shuffle to keep matchups visually varied
+        for (let i = baseColors.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [baseColors[i], baseColors[j]] = [baseColors[j], baseColors[i]];
+        }
+        
+        const colors = [];
+        const used = new Set();
+        
+        for (let i = 0; i < count; i++) {
+            if (baseColors.length > 0) {
+                const color = baseColors.pop();
+                colors.push(color);
+                used.add(color);
+            } else {
+                const generated = this.generateAdditionalLightsaberColor(used.size);
+                colors.push(generated);
+                used.add(generated);
+            }
+        }
+        
+        return colors;
+    }
+    
+    generateAdditionalLightsaberColor(index) {
+        const goldenAngle = 137.508;
+        const hue = (index * goldenAngle) % 360;
+        return this.hslToHex(hue, 1, 0.5);
+    }
+    
+    hslToHex(h, s, l) {
+        const c = (1 - Math.abs(2 * l - 1)) * s;
+        const hp = h / 60;
+        const x = c * (1 - Math.abs((hp % 2) - 1));
+        let r1 = 0;
+        let g1 = 0;
+        let b1 = 0;
+        
+        if (hp >= 0 && hp < 1) {
+            r1 = c;
+            g1 = x;
+        } else if (hp >= 1 && hp < 2) {
+            r1 = x;
+            g1 = c;
+        } else if (hp >= 2 && hp < 3) {
+            g1 = c;
+            b1 = x;
+        } else if (hp >= 3 && hp < 4) {
+            g1 = x;
+            b1 = c;
+        } else if (hp >= 4 && hp < 5) {
+            r1 = x;
+            b1 = c;
+        } else if (hp >= 5 && hp < 6) {
+            r1 = c;
+            b1 = x;
+        }
+        
+        const m = l - c / 2;
+        const r = Math.round((r1 + m) * 255);
+        const g = Math.round((g1 + m) * 255);
+        const b = Math.round((b1 + m) * 255);
+        
+        return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
     }
     
     handleSwordHit(attackerId, targetId) {

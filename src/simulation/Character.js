@@ -1,11 +1,10 @@
 const { CHARACTER, WEAPONS, BATTLE } = require('../config/constants');
 
 class Character {
-    constructor(id, x, y, color, initialVelocity = null) {
+    constructor(id, x, y, color, initialVelocity = null, lightsaberColor = null) {
         this.id = id;
         this.health = CHARACTER.MAX_HEALTH;
         this.maxHealth = CHARACTER.MAX_HEALTH;
-        this.color = color;
         this.lastShotTime = 0;
         this.isDead = false;
         this.swordAngle = Math.random() * Math.PI * 2; // Random starting angle
@@ -17,9 +16,11 @@ class Character {
         this.bounceCount = 0; // Track number of wall bounces
         
         // Create the main body (circle) with improved physics for bouncing
-        this.lightsaberColor = WEAPONS.SWORD.LIGHTSABER_COLORS[
-            Math.floor(Math.random() * WEAPONS.SWORD.LIGHTSABER_COLORS.length)
-        ];
+        const fallbackColors = WEAPONS.SWORD.LIGHTSABER_COLORS;
+        const randomIndex = Math.floor(Math.random() * fallbackColors.length);
+        this.lightsaberColor = lightsaberColor || color || fallbackColors[randomIndex];
+        // Keep the character body color matched to their lightsaber for cohesive visuals
+        this.color = this.lightsaberColor;
         
         // Random Jedi image
         this.jediImage = CHARACTER.JEDI_IMAGES[
