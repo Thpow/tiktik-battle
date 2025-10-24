@@ -1,0 +1,32 @@
+{
+  "name": "tiktikbattle",
+  "version": "1.0.0",
+  "description": "Generate 1000 physics-based battles, pick the most intense, and render as TikTok video",
+  "main": "src/index.js",
+  "bin": {
+    "tiktikbattle": "./src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "docker:build": "docker build -t tiktikbattle .",
+    "docker:run": "docker run -v $(pwd)/output:/app/output tiktikbattle"
+  },
+  "keywords": [
+    "tiktok",
+    "video",
+    "game",
+    "simulation",
+    "physics"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "canvas": "^3.2.0",
+    "chalk": "^4.1.2",
+    "commander": "^14.0.1",
+    "dotenv": "^17.2.3",
+    "fluent-ffmpeg": "^2.1.3",
+    "matter-js": "^0.20.0",
+    "worker-threads-pool": "^2.0.0"
+  }
+}
