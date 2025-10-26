@@ -25,6 +25,7 @@ module.exports = {
         MAX_HEALTH: 100,
         SPEED: 0,  // No active movement - only bouncing!
         INITIAL_VELOCITY: 8, // Random initial velocity magnitude - higher for more action
+        MAX_VELOCITY: 20, // Maximum velocity to prevent infinite acceleration
         BOUNCE_SPEEDUP: 1.03, // Multiply speed by this on each bounce (3% increase)
         SPEED_BOOST_PER_BOUNCE: 0.01, // 1% speed increase per wall bounce
         RESTITUTION: 1.0, // PERFECT ELASTICITY - no energy loss!
@@ -53,7 +54,7 @@ module.exports = {
         SWORD: {
             LENGTH: 60,
             WIDTH: 8,
-            DAMAGE: 5, // Reduced for longer battles
+            DAMAGE: 5, // Damage per hit
             BASE_ROTATION_SPEED: 0.15, // Base rotation speed at full health
             MAX_ROTATION_SPEED: 0.35, // Maximum rotation speed at low health
             ORBIT_RADIUS: 40, // Distance from character center
@@ -114,5 +115,75 @@ module.exports = {
         PRESET: 'medium',
         CRF: 23,
         FORMAT: 'mp4'
+    },
+
+    // Audio settings - Synthesized waveform sounds
+    AUDIO: {
+        SAMPLE_RATE: 44100,
+        BIT_DEPTH: 16,
+        CHANNELS: 2,
+        
+        // Sound effect definitions using waveforms
+        SOUNDS: {
+            SWORD_HIT_PLAYER: {
+                waveform: 'sawtooth',  // Harsh, cutting sound for hitting flesh
+                frequency: 120,        // Low frequency for impact
+                duration: 0.2,         // 200ms
+                volume: 0.9,
+                envelope: { attack: 0.01, decay: 0.08, sustain: 0.4, release: 0.11 },
+                modulation: { type: 'pitch', amount: -60, time: 0.15 }  // Deep pitch bend down
+            },
+            SWORD_CLASH: {
+                waveform: 'square',    // Metallic clang sound
+                frequency: 880,        // High frequency for metal-on-metal
+                duration: 0.12,        // 120ms - shorter, sharper
+                volume: 0.85,
+                envelope: { attack: 0.001, decay: 0.04, sustain: 0.2, release: 0.079 },
+                modulation: { type: 'pitch', amount: 150, time: 0.06 }  // Quick pitch up for metallic ring
+            },
+            WALL_BOUNCE: {
+                waveform: 'sine',      // Smooth bounce sound (ASMR-friendly)
+                frequency: 440,        // A4 note
+                duration: 0.08,        // 80ms - shorter for less overlap
+                volume: 0.4,           // Reduced for gentler sound
+                envelope: { attack: 0.001, decay: 0.015, sustain: 0.15, release: 0.064 },
+                modulation: { type: 'pitch', amount: 80, time: 0.04 }  // Gentler pitch up
+            },
+            WINNER: {
+                waveform: 'square',    // Victory fanfare
+                frequency: 523,        // C5 note
+                duration: 1.5,         // 1.5 seconds
+                volume: 0.9,
+                envelope: { attack: 0.05, decay: 0.2, sustain: 0.8, release: 1.25 },
+                arpeggio: [523, 659, 784, 1047]  // C-E-G-C major chord arpeggio
+            },
+            CHARACTER_BOUNCE: {
+                waveform: 'triangle',  // Softer collision (ASMR-friendly)
+                frequency: 330,        // E4 note - slightly higher for distinction
+                duration: 0.09,        // 90ms
+                volume: 0.45,          // Reduced for gentler sound
+                envelope: { attack: 0.002, decay: 0.015, sustain: 0.12, release: 0.073 },
+                modulation: { type: 'pitch', amount: 60, time: 0.05 }  // Gentle pitch variation
+            },
+            DEATH: {
+                waveform: 'sawtooth',  // Harsh defeat sound
+                frequency: 100,        // Low frequency
+                duration: 0.8,         // 800ms
+                volume: 0.7,
+                envelope: { attack: 0.01, decay: 0.1, sustain: 0.5, release: 0.69 },
+                modulation: { type: 'pitch', amount: -80, time: 0.8 }  // Pitch drop
+            }
+        },
+        
+        // Background music using layered waveforms
+        BACKGROUND_MUSIC: {
+            enabled: true,
+            volume: 0.15,          // Lower volume for background
+            tempo: 120,            // BPM
+            layers: [
+                { waveform: 'sine', frequency: 110, pattern: 'bass' },     // Bass line
+                { waveform: 'square', frequency: 440, pattern: 'melody' }  // Lead melody
+            ]
+        }
     }
 };

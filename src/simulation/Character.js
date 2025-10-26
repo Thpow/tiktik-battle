@@ -70,8 +70,9 @@ class Character {
         const rotationSpeed = WEAPONS.SWORD.BASE_ROTATION_SPEED + 
             (1 - healthPercent) * (WEAPONS.SWORD.MAX_ROTATION_SPEED - WEAPONS.SWORD.BASE_ROTATION_SPEED);
         
-        // Update sword rotation
-        this.swordAngle += rotationSpeed;
+        // Update sword rotation (direction stored in swordDirection: 1 or -1)
+        if (!this.swordDirection) this.swordDirection = 1;
+        this.swordAngle += rotationSpeed * this.swordDirection;
         
         // Update sword position
         this.updateSwordPosition();
@@ -249,6 +250,52 @@ class Character {
             this.velocity.x = (this.velocity.x / currentSpeed) * this.speed;
             this.velocity.y = (this.velocity.y / currentSpeed) * this.speed;
         }
+    }
+    
+    // Reverse sword spinning direction
+    reverseSwordDirection() {
+        if (!this.swordDirection) this.swordDirection = 1;
+        this.swordDirection *= -1;
+    }
+    
+    // Check if swords clash with another character's sword
+    swordClashesWith(other) {
+        // Get both sword line segments
+        const sword1Start = {
+            x: this.position.x + Math.cos(this.swordAngle) * (this.swordOrbitRadius - 10),
+            y: this.position.y + Math.sin(this.swordAngle) * (this.swordOrbitRadius - 10)
+        };
+        const sword1End = {
+            x: this.position.x + Math.cos(this.swordAngle) * (this.swordOrbitRadius + this.swordLength),
+            y: this.position.y + Math.sin(this.swordAngle) * (this.swordOrbitRadius + this.swordLength)
+        };
+        
+        const sword2Start = {
+            x: other.position.x + Math.cos(other.swordAngle) * (other.swordOrbitRadius - 10),
+            y: other.position.y + Math.sin(other.swordAngle) * (other.swordOrbitRadius - 10)
+        };
+        const sword2End = {
+            x: other.position.x + Math.cos(other.swordAngle) * (other.swordOrbitRadius + other.swordLength),
+            y: other.position.y + Math.sin(other.swordAngle) * (other.swordOrbitRadius + other.swordLength)
+        };
+        
+        // Calculate minimum distance between two line segments
+        const distance = this.lineSegmentDistance(
+            sword1Start.x, sword1Start.y, sword1End.x, sword1End.y,
+            sword2Start.x, sword2Start.y, sword2End.x, sword2End.y
+        );
+        
+        return distance < WEAPONS.SWORD.CLASH_DISTANCE;
+    }
+    
+    lineSegmentDistance(x1, y1, x2, y2, x3, y3, x4, y4) {
+        // Check all point-to-line distances
+        const d1 = this.pointToLineDistance(x1, y1, x3, y3, x4, y4);
+        const d2 = this.pointToLineDistance(x2, y2, x3, y3, x4, y4);
+        const d3 = this.pointToLineDistance(x3, y3, x1, y1, x2, y2);
+        const d4 = this.pointToLineDistance(x4, y4, x1, y1, x2, y2);
+        
+        return Math.min(d1, d2, d3, d4);
     }
     
     getState() {

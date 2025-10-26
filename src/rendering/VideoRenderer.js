@@ -4,7 +4,8 @@ const path = require('path');
 const { exec } = require('child_process');
 const { promisify } = require('util');
 const Battle = require('../simulation/Battle');
-const { VIDEO, CHARACTER, ARENA, WEAPONS } = require('../config/constants');
+const AudioManager = require('../audio/AudioManager');
+const { VIDEO, CHARACTER, ARENA, WEAPONS, AUDIO } = require('../config/constants');
 
 const execAsync = promisify(exec);
 
@@ -18,9 +19,16 @@ class VideoRenderer {
     this.outputDir = path.join(process.cwd(), 'output');
     this.framesDir = path.join(this.outputDir, 'frames', battleData.config.id);
     this.videosDir = path.join(this.outputDir, 'videos');
-    this.soundsDir = path.join(this.outputDir, 'sounds');
     this.damageIndicators = [];
     this.freezeFrameActive = false;
+    // Create new AudioManager for frame-accurate audio timing
+    this.audioManager = new AudioManager(battleData.config.id);
+    this.lastWallBounceFrame = {}; // Track last wall bounce per character
+    this.lastCharacterBounceFrame = {}; // Track last collision per character pair
+    this.lastCharacterBounceGlobal = -1; // Track last character bounce globally
+    this.zoomLevel = 1.0; // Current zoom level for 1v1
+    this.targetZoom = 1.0; // Target zoom level
+    this.is1v1 = false; // Track if current battle is 1v1
   }
 
   async render() {
@@ -32,11 +40,22 @@ class VideoRenderer {
     // Replay the battle and generate frames
     await this.replayBattle();
 
-    // Encode frames to video using FFmpeg
-    const videoPath = await this.encodeVideo();
+    // Prepare audio if available
+    let audioConfig = null;
+    if (this.audioManager) {
+      const videoDuration = this.battleData.state.duration;
+      audioConfig = await this.audioManager.exportForVideo(videoDuration);
+      console.log('🎵 Audio tracks prepared');
+    }
 
-    // Clean up frames
+    // Encode frames to video using FFmpeg with audio
+    const videoPath = await this.encodeVideo(audioConfig);
+
+    // Clean up frames and audio
     await this.cleanup();
+    if (this.audioManager) {
+      await this.audioManager.cleanup();
+    }
 
     console.log(`✅ Video rendered successfully: ${videoPath}`);
     return videoPath;
@@ -49,8 +68,10 @@ class VideoRenderer {
   }
 
   async replayBattle() {
-    // Create a new battle with the same configuration
+    // Create a new battle with the same configuration (WITHOUT audio manager)
     const battle = new Battle(this.battleData.config);
+    // Remove battle's audio manager to avoid conflicts
+    battle.audioManager = null;
 
     // Calculate frame interval
     const frameInterval = 1000 / VIDEO.FPS;
@@ -67,6 +88,16 @@ class VideoRenderer {
       const prevState = JSON.parse(JSON.stringify(battle.getState()));
       battle.step(frameInterval);
       const currentState = battle.getState();
+      
+      // Check if it's a 1v1
+      const aliveCount = currentState.characters.filter(c => !c.isDead).length;
+      this.is1v1 = aliveCount === 2;
+      
+      // Calculate current video timestamp
+      const currentTimestamp = frame * frameInterval;
+      
+      // Track audio events based on state changes
+      this.trackAudioEvents(prevState, currentState, currentTimestamp, frame);
 
       // Check for new damage events (freeze frames)
       if (currentState.freezeFrames && currentState.freezeFrames.length > prevState.freezeFrames?.length) {
@@ -74,13 +105,32 @@ class VideoRenderer {
         currentFreezeFrame = newFreezeFrame;
         freezeFrameCounter = Math.ceil(newFreezeFrame.duration / frameInterval);
 
-        // Add damage indicator
-        this.damageIndicators.push({
-          position: { ...newFreezeFrame.position },
-          damage: newFreezeFrame.damage,
-          startFrame: frame,
-          endFrame: frame + VIDEO.FPS // Show for 1 second
-        });
+        // Add damage indicator ONLY for actual hits (not clashes)
+        if (newFreezeFrame.type === 'swordHit' && newFreezeFrame.damage > 0) {
+          this.damageIndicators.push({
+            position: { ...newFreezeFrame.position },
+            damage: newFreezeFrame.damage,
+            startFrame: frame,
+            endFrame: frame + VIDEO.FPS // Show for 1 second
+          });
+        }
+        
+        // Zoom in on 1v1 hits
+        if (newFreezeFrame.is1v1 && newFreezeFrame.type === 'swordHit') {
+          this.targetZoom = 1.15; // Zoom in by 15%
+        }
+      }
+      
+      // Smoothly interpolate zoom back to normal
+      if (this.zoomLevel < this.targetZoom) {
+        this.zoomLevel = Math.min(this.zoomLevel + 0.02, this.targetZoom);
+      } else if (this.zoomLevel > this.targetZoom) {
+        this.zoomLevel = Math.max(this.zoomLevel - 0.01, 1.0);
+      }
+      
+      // Reset target zoom after a bit
+      if (this.targetZoom > 1.0 && freezeFrameCounter === 0) {
+        this.targetZoom = 1.0;
       }
 
       // Handle freeze frame rendering
@@ -102,11 +152,102 @@ class VideoRenderer {
       }
 
       if (battle.isComplete) {
+        // Add winner sound when battle ends
+        if (currentState.winner !== null) {
+          this.audioManager.addWinner(currentTimestamp);
+        }
+        
         // Add end screen frames
         for (let i = 0; i < VIDEO.FPS * 2; i++) {
           await this.renderEndScreen(battle.getState(), frame + i);
         }
         break;
+      }
+    }
+    
+    console.log(`🎵 Tracked ${this.audioManager.audioEvents.length} audio events`);
+  }
+  
+  trackAudioEvents(prevState, currentState, timestamp, frame) {
+    // Track sword events (freeze frames)
+    if (currentState.freezeFrames && currentState.freezeFrames.length > prevState.freezeFrames?.length) {
+      const newFreezeFrame = currentState.freezeFrames[currentState.freezeFrames.length - 1];
+      
+      if (newFreezeFrame.type === 'swordHit') {
+        // Sword hit player
+        this.audioManager.addSwordHitPlayer(timestamp, newFreezeFrame.damage);
+      } else if (newFreezeFrame.type === 'swordClash') {
+        // Sword hit sword
+        this.audioManager.addSwordClash(timestamp);
+      }
+    }
+    
+    // Track character deaths
+    for (let i = 0; i < currentState.characters.length; i++) {
+      const prevChar = prevState.characters[i];
+      const currChar = currentState.characters[i];
+      
+      if (!prevChar.isDead && currChar.isDead) {
+        this.audioManager.addDeath(timestamp, currChar.id);
+      }
+    }
+    
+    // Track wall bounces by detecting when characters are at arena edge
+    const arenaCenter = { x: ARENA.WIDTH / 2, y: ARENA.HEIGHT / 2 };
+    const arenaRadius = ARENA.MIN_SIZE / 2;
+    
+    for (let i = 0; i < currentState.characters.length; i++) {
+      const char = currentState.characters[i];
+      if (char.isDead) continue;
+      
+      const distFromCenter = Math.sqrt(
+        Math.pow(char.position.x - arenaCenter.x, 2) +
+        Math.pow(char.position.y - arenaCenter.y, 2)
+      );
+      
+      // Check if at wall boundary
+      if (distFromCenter + CHARACTER.RADIUS >= arenaRadius - 5) {
+        // Prevent duplicate sounds (only play if not played recently)
+        const lastBounce = this.lastWallBounceFrame[i] || -100;
+        if (frame - lastBounce > 8) { // At least 8 frames apart (~133ms at 60fps)
+          const velocity = Math.sqrt(char.velocity.x ** 2 + char.velocity.y ** 2);
+          this.audioManager.addWallBounce(timestamp, velocity);
+          this.lastWallBounceFrame[i] = frame;
+        }
+      }
+    }
+    
+    // Track character collisions
+    for (let i = 0; i < currentState.characters.length; i++) {
+      if (currentState.characters[i].isDead) continue;
+      
+      for (let j = i + 1; j < currentState.characters.length; j++) {
+        if (currentState.characters[j].isDead) continue;
+        
+        const char1 = currentState.characters[i];
+        const char2 = currentState.characters[j];
+        
+        const dx = char1.position.x - char2.position.x;
+        const dy = char1.position.y - char2.position.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        
+        if (distance < (CHARACTER.RADIUS * 2 + 5)) {
+          // Prevent duplicate sounds - track per pair
+          const pairKey = `${i}_${j}`;
+          const lastPairBounce = this.lastCharacterBounceFrame[pairKey] || -100;
+          const globalLastBounce = this.lastCharacterBounceGlobal || -100;
+          
+          // Require both pair-specific and global cooldown
+          if (frame - lastPairBounce > 15 && frame - globalLastBounce > 5) {
+            const velocity1 = Math.sqrt(char1.velocity.x ** 2 + char1.velocity.y ** 2);
+            const velocity2 = Math.sqrt(char2.velocity.x ** 2 + char2.velocity.y ** 2);
+            const avgVelocity = (velocity1 + velocity2) / 2;
+            
+            this.audioManager.addCharacterBounce(timestamp, avgVelocity);
+            this.lastCharacterBounceFrame[pairKey] = frame;
+            this.lastCharacterBounceGlobal = frame;
+          }
+        }
       }
     }
   }
@@ -132,8 +273,9 @@ class VideoRenderer {
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, VIDEO.WIDTH, VIDEO.HEIGHT);
 
-    // Calculate scale to fit arena in vertical video
-    const scale = Math.min(VIDEO.WIDTH / ARENA.WIDTH, VIDEO.HEIGHT * 0.6 / ARENA.HEIGHT);
+    // Calculate scale to fit arena in vertical video (with zoom for 1v1)
+    const baseScale = Math.min(VIDEO.WIDTH / ARENA.WIDTH, VIDEO.HEIGHT * 0.6 / ARENA.HEIGHT);
+    const scale = baseScale * this.zoomLevel;
     const offsetX = (VIDEO.WIDTH - ARENA.WIDTH * scale) / 2 + shakeX;
     const offsetY = (VIDEO.HEIGHT - ARENA.HEIGHT * scale) / 2 + shakeY;
 
@@ -418,96 +560,33 @@ class VideoRenderer {
     await require('fs').promises.writeFile(framePath, buffer);
   }
 
-  async generateSoundEffects() {
-    // Create multiple sound effects using FFmpeg's audio synthesis
-    await require('fs').promises.mkdir(this.soundsDir, { recursive: true });
-
-    const sounds = {};
-
-    try {
-      // Sword hit sound (lower, impactful)
-      const swordHitPath = path.join(this.soundsDir, 'sword_hit.wav');
-      await execAsync(`ffmpeg -f lavfi -i "sine=frequency=150:duration=0.15" \
-                -af "aeval=val(0)*exp(-t*8):c=same" \
-                -y "${swordHitPath}" 2>/dev/null`);
-      sounds.sword_hit = swordHitPath;
-
-      // Sword clash sound (metallic, higher pitch)
-      const clashPath = path.join(this.soundsDir, 'sword_clash.wav');
-      await execAsync(`ffmpeg -f lavfi -i "sine=frequency=800:duration=0.08,sine=frequency=1200:duration=0.08" \
-                -filter_complex "amix=inputs=2:duration=longest" \
-                -af "aeval=val(0)*exp(-t*15):c=same" \
-                -y "${clashPath}" 2>/dev/null`);
-      sounds.sword_clash = clashPath;
-
-      // Bullet hit sound (sharp, quick)
-      const bulletHitPath = path.join(this.soundsDir, 'bullet_hit.wav');
-      await execAsync(`ffmpeg -f lavfi -i "sine=frequency=400:duration=0.08" \
-                -af "aeval=val(0)*exp(-t*20):c=same" \
-                -y "${bulletHitPath}" 2>/dev/null`);
-      sounds.bullet_hit = bulletHitPath;
-
-      // Character bounce sound (boing)
-      const bouncePath = path.join(this.soundsDir, 'bounce.wav');
-      await execAsync(`ffmpeg -f lavfi -i "sine=frequency=300:duration=0.1,sine=frequency=200:duration=0.1" \
-                -filter_complex "concat=n=2:v=0:a=1" \
-                -af "aeval=val(0)*exp(-t*12):c=same" \
-                -y "${bouncePath}" 2>/dev/null`);
-      sounds.character_bounce = bouncePath;
-
-      return sounds;
-    } catch (error) {
-      // If sound generation fails, continue without audio
-      console.warn('Could not generate sound effects:', error.message);
-      return null;
-    }
-  }
-
-  async encodeVideo() {
+  async encodeVideo(audioConfig = null) {
     const outputPath = path.join(this.videosDir, `${this.battleData.config.id}.mp4`);
 
     console.log('🎥 Encoding video with FFmpeg...');
 
-    // Try to generate sound effects
-    const soundPaths = await this.generateSoundEffects();
-
     let ffmpegCommand;
-    if (soundPaths && this.battleData.state.soundEvents?.length > 0) {
-      // Build audio inputs for all sound events
-      const soundEvents = this.battleData.state.soundEvents.slice(0, 30); // Limit to 30 sounds
-      const audioInputs = [];
-      const delays = [];
-
-      soundEvents.forEach((event, i) => {
-        const soundPath = soundPaths[event.type];
-        if (soundPath) {
-          audioInputs.push(`-i "${soundPath}"`);
-          const timeInMs = Math.round(event.time);
-          delays.push(`[${i + 1}]adelay=${timeInMs}|${timeInMs}[d${i}]`);
-        }
-      });
-
-      if (audioInputs.length > 0) {
-        const mixInputs = delays.map((_, i) => `[d${i}]`).join('');
-        const filterComplex = `${delays.join('; ')}; ${mixInputs}amix=inputs=${audioInputs.length}:duration=longest:dropout_transition=0`;
-
-        ffmpegCommand = `ffmpeg -framerate ${VIDEO.FPS} -i "${this.framesDir}/frame_%05d.png" \
-                    ${audioInputs.join(' ')} \
-                    -filter_complex "${filterComplex}" \
-                    -c:v libx264 -preset ${VIDEO.PRESET} -crf ${VIDEO.CRF} \
-                    -pix_fmt yuv420p -vf "scale=${VIDEO.WIDTH}:${VIDEO.HEIGHT}" \
-                    -c:a aac -b:a 128k \
-                    -shortest \
-                    -y "${outputPath}"`;
-      } else {
-        // Fallback to video without audio
-        ffmpegCommand = `ffmpeg -framerate ${VIDEO.FPS} -i "${this.framesDir}/frame_%05d.png" \
-                    -c:v libx264 -preset ${VIDEO.PRESET} -crf ${VIDEO.CRF} \
-                    -pix_fmt yuv420p -vf "scale=${VIDEO.WIDTH}:${VIDEO.HEIGHT}" \
-                    -y "${outputPath}"`;
-      }
+    
+    if (audioConfig && audioConfig.audioInputs) {
+      // Build FFmpeg command with audio
+      const videoInput = `-framerate ${VIDEO.FPS} -i "${this.framesDir}/frame_%05d.png"`;
+      
+      // Complex filter for audio mixing
+      const filterComplex = audioConfig.filterComplex ? 
+        `-filter_complex "${audioConfig.filterComplex}"` : '';
+      
+      // Audio mapping
+      const audioMap = audioConfig.audioMap || '';
+      
+      ffmpegCommand = `ffmpeg ${videoInput} ${audioConfig.audioInputs} \
+                ${filterComplex} \
+                -map 0:v ${audioMap} \
+                -c:v libx264 -preset ${VIDEO.PRESET} -crf ${VIDEO.CRF} \
+                -pix_fmt yuv420p -vf "scale=${VIDEO.WIDTH}:${VIDEO.HEIGHT}" \
+                -c:a aac -b:a 192k \
+                -shortest -y "${outputPath}"`;
     } else {
-      // No audio track
+      // No audio - original command
       ffmpegCommand = `ffmpeg -framerate ${VIDEO.FPS} -i "${this.framesDir}/frame_%05d.png" \
                 -c:v libx264 -preset ${VIDEO.PRESET} -crf ${VIDEO.CRF} \
                 -pix_fmt yuv420p -vf "scale=${VIDEO.WIDTH}:${VIDEO.HEIGHT}" \
@@ -519,6 +598,7 @@ class VideoRenderer {
       return outputPath;
     } catch (error) {
       console.error('FFmpeg error:', error);
+      console.error('Command was:', ffmpegCommand);
       throw error;
     }
   }

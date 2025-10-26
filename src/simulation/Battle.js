@@ -61,9 +61,8 @@ class Battle {
         this.freezeFrames = [];
         this.currentFreezeFrame = null;
         
-        // Track sound events
-        this.soundEvents = [];
-        this.swordClashes = [];
+        // Track last clash time between characters to prevent duplicate sounds
+        this.lastClashTime = {};
         
         // Log initial state
         this.logEvent('battle_start', {
@@ -73,14 +72,53 @@ class Battle {
     }
     
     getRandomSpawnPoint() {
-        const angle = Math.random() * Math.PI * 2;
-        const margin = CHARACTER.RADIUS + 20;
-        const maxRadius = this.arenaRadius - margin;
-        const distance = Math.random() * maxRadius * 0.6;
+        // Calculate safe spawn distance
+        // Need room for character radius + sword orbit + sword length
+        const characterRadius = CHARACTER.RADIUS;
+        const swordReach = WEAPONS.SWORD.ORBIT_RADIUS + WEAPONS.SWORD.LENGTH;
+        const minDistanceBetweenCharacters = (characterRadius + swordReach) * 2.5 + 40; // More spacing
         
+        let attempts = 0;
+        const maxAttempts = 100;
+        
+        while (attempts < maxAttempts) {
+            const angle = Math.random() * Math.PI * 2;
+            const margin = characterRadius + swordReach + 30;
+            const maxRadius = this.arenaRadius - margin;
+            const distance = (Math.random() * 0.5 + 0.3) * maxRadius; // Spawn between 30% and 80% of radius
+            
+            const position = {
+                x: this.arenaCenter.x + Math.cos(angle) * distance,
+                y: this.arenaCenter.y + Math.sin(angle) * distance
+            };
+            
+            // Check if too close to any existing character
+            let tooClose = false;
+            for (const character of this.characters) {
+                const dx = position.x - character.position.x;
+                const dy = position.y - character.position.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                
+                if (dist < minDistanceBetweenCharacters) {
+                    tooClose = true;
+                    break;
+                }
+            }
+            
+            if (!tooClose) {
+                return position;
+            }
+            
+            attempts++;
+        }
+        
+        // Fallback: spawn at random safe distance (more spaced out)
+        const angle = Math.random() * Math.PI * 2;
+        const margin = characterRadius + swordReach + 30;
+        const maxRadius = this.arenaRadius - margin;
         return {
-            x: this.arenaCenter.x + Math.cos(angle) * distance,
-            y: this.arenaCenter.y + Math.sin(angle) * distance
+            x: this.arenaCenter.x + Math.cos(angle) * maxRadius * 0.6,
+            y: this.arenaCenter.y + Math.sin(angle) * maxRadius * 0.6
         };
     }
     
@@ -138,24 +176,25 @@ class Battle {
                 
                 if (this.characters[i].collidesWith(this.characters[j])) {
                     this.characters[i].bounceOffCharacter(this.characters[j]);
-                    
-                    // Sound event
-                    if (!this.lastBounceTime || this.currentTime - this.lastBounceTime > 300) {
-                        this.soundEvents.push({
-                            time: this.currentTime,
-                            type: 'character_bounce',
-                            position: {
-                                x: (this.characters[i].position.x + this.characters[j].position.x) / 2,
-                                y: (this.characters[i].position.y + this.characters[j].position.y) / 2
-                            }
-                        });
-                        this.lastBounceTime = this.currentTime;
-                    }
                 }
             }
         }
         
-        // Check sword hits
+        // Check sword clashes FIRST (before damage checks)
+        for (let i = 0; i < this.characters.length; i++) {
+            if (this.characters[i].isDead) continue;
+            
+            for (let j = i + 1; j < this.characters.length; j++) {
+                if (this.characters[j].isDead) continue;
+                
+                // Check if swords clash
+                if (this.characters[i].swordClashesWith(this.characters[j])) {
+                    this.handleSwordClash(i, j);
+                }
+            }
+        }
+        
+        // Check sword hits (damage)
         for (let i = 0; i < this.characters.length; i++) {
             if (this.characters[i].isDead) continue;
             
@@ -268,21 +307,22 @@ class Battle {
             const result = target.takeDamage(damage, attacker.position, attackerId);
             
             if (result.hitAllowed) {
-                // Create freeze frame event
-                this.addFreezeFrame({
-                    time: this.currentTime,
-                    duration: BATTLE.FREEZE_FRAME_DURATION,
-                    position: { ...target.position },
-                    damage: damage,
-                    type: 'sword'
-                });
+                // Reverse sword directions on successful hit
+                attacker.reverseSwordDirection();
+                target.reverseSwordDirection();
                 
-                // Add sound event
-                this.soundEvents.push({
-                    time: this.currentTime,
-                    type: 'sword_hit',
-                    position: { ...target.position }
-                });
+                // Only create freeze frame if it's a 1v1
+                const aliveCount = this.characters.filter(c => !c.isDead).length;
+                if (aliveCount === 2) {
+                    this.addFreezeFrame({
+                        time: this.currentTime,
+                        duration: BATTLE.FREEZE_FRAME_DURATION,
+                        position: { ...target.position },
+                        damage: damage,
+                        type: 'swordHit',
+                        is1v1: true
+                    });
+                }
                 
                 this.logEvent('damage', {
                     attacker: attackerId,
@@ -299,6 +339,43 @@ class Battle {
                     damage: damage
                 });
             }
+        }
+    }
+    
+    handleSwordClash(char1Id, char2Id) {
+        const char1 = this.characters[char1Id];
+        const char2 = this.characters[char2Id];
+        
+        if (!char1.isDead && !char2.isDead) {
+            // Check cooldown to prevent rapid repeated clashes
+            const clashKey = `${Math.min(char1Id, char2Id)}_${Math.max(char1Id, char2Id)}`;
+            const lastClash = this.lastClashTime[clashKey] || 0;
+            const clashCooldown = 200; // 200ms cooldown between clashes
+            
+            if (this.currentTime - lastClash < clashCooldown) {
+                return; // Skip if too soon after last clash
+            }
+            
+            this.lastClashTime[clashKey] = this.currentTime;
+            
+            // Don't reverse sword directions on clashes - only on player hits
+            
+            // Create freeze frame event for clash (no freeze, just for audio tracking)
+            const midpointX = (char1.position.x + char2.position.x) / 2;
+            const midpointY = (char1.position.y + char2.position.y) / 2;
+            
+            this.addFreezeFrame({
+                time: this.currentTime,
+                duration: 0, // No freeze for clashes
+                position: { x: midpointX, y: midpointY },
+                damage: 0,
+                type: 'swordClash'
+            });
+            
+            this.logEvent('sword_clash', {
+                character1: char1Id,
+                character2: char2Id
+            });
         }
     }
     
@@ -370,9 +447,7 @@ class Battle {
             leadChanges: this.leadChanges,
             bullets: 0, // No bullets in simple version
             freezeFrames: this.freezeFrames,
-            currentFreezeFrame: this.currentFreezeFrame,
-            soundEvents: this.soundEvents,
-            swordClashes: this.swordClashes
+            currentFreezeFrame: this.currentFreezeFrame
         };
     }
     
