@@ -24,10 +24,12 @@ module.exports = {
         RADIUS: 25,
         MAX_HEALTH: 100,
         SPEED: 0,  // No active movement - only bouncing!
-        INITIAL_VELOCITY: 8, // Random initial velocity magnitude - higher for more action
-        MAX_VELOCITY: 20, // Maximum velocity to prevent infinite acceleration
-        BOUNCE_SPEEDUP: 1.03, // Multiply speed by this on each bounce (3% increase)
+        INITIAL_VELOCITY: 8, // Random initial velocity magnitude - faster action
+        MAX_VELOCITY: 18, // Maximum velocity to prevent infinite acceleration
+        BOUNCE_SPEEDUP: 1.025, // Multiply speed by this on each bounce (2.5% increase)
         SPEED_BOOST_PER_BOUNCE: 0.01, // 1% speed increase per wall bounce
+        MAGNETISM_STRENGTH: 0.15, // Subtle magnetism pulling characters together
+        MAGNETISM_RANGE: 250, // Range at which magnetism starts to apply
         RESTITUTION: 1.0, // PERFECT ELASTICITY - no energy loss!
         FRICTION: 0, // ZERO friction
         FRICTION_AIR: 0, // ZERO air resistance - constant velocity!
@@ -55,8 +57,8 @@ module.exports = {
             LENGTH: 60,
             WIDTH: 8,
             DAMAGE: 5, // Damage per hit
-            BASE_ROTATION_SPEED: 0.15, // Base rotation speed at full health
-            MAX_ROTATION_SPEED: 0.35, // Maximum rotation speed at low health
+            BASE_ROTATION_SPEED: 0.08, // Base rotation speed at full health (slower)
+            MAX_ROTATION_SPEED: 0.18, // Maximum rotation speed at low health (slower)
             ORBIT_RADIUS: 40, // Distance from character center
             COOLDOWN: 500,
             CLASH_DISTANCE: 15, // Distance for sword clash detection
@@ -109,7 +111,7 @@ module.exports = {
     VIDEO: {
         WIDTH: 1080,
         HEIGHT: 1920,
-        FPS: 30,
+        FPS: 60,
         BITRATE: '8000k',
         CODEC: 'libx264',
         PRESET: 'medium',
@@ -123,55 +125,47 @@ module.exports = {
         BIT_DEPTH: 16,
         CHANNELS: 2,
         
-        // Sound effect definitions using waveforms
+        // Sound effects configuration - 4 specific sounds
         SOUNDS: {
-            SWORD_HIT_PLAYER: {
-                waveform: 'sawtooth',  // Harsh, cutting sound for hitting flesh
-                frequency: 120,        // Low frequency for impact
-                duration: 0.2,         // 200ms
+            SWORD_HIT: {
+                waveform: 'sawtooth',  // Harsh impact when sword hits player
+                frequency: 180,        // Mid-low impact
+                duration: 0.12,
                 volume: 0.9,
-                envelope: { attack: 0.01, decay: 0.08, sustain: 0.4, release: 0.11 },
-                modulation: { type: 'pitch', amount: -60, time: 0.15 }  // Deep pitch bend down
+                envelope: { attack: 0.001, decay: 0.04, sustain: 0.25, release: 0.079 },
+                modulation: { type: 'pitch', amount: -60, time: 0.08 }
             },
             SWORD_CLASH: {
-                waveform: 'square',    // Metallic clang sound
-                frequency: 880,        // High frequency for metal-on-metal
-                duration: 0.12,        // 120ms - shorter, sharper
+                waveform: 'square',    // Metallic clang when swords collide
+                frequency: 880,        // High pitched metal ring
+                duration: 0.1,
                 volume: 0.85,
-                envelope: { attack: 0.001, decay: 0.04, sustain: 0.2, release: 0.079 },
-                modulation: { type: 'pitch', amount: 150, time: 0.06 }  // Quick pitch up for metallic ring
+                envelope: { attack: 0.001, decay: 0.03, sustain: 0.15, release: 0.069 },
+                modulation: { type: 'pitch', amount: 150, time: 0.05 }
             },
-            WALL_BOUNCE: {
-                waveform: 'sine',      // Smooth bounce sound (ASMR-friendly)
+            BODY_HIT: {
+                waveform: 'triangle',  // Soft thud when bodies collide
+                frequency: 220,        // Low-mid frequency
+                duration: 0.08,
+                volume: 0.6,
+                envelope: { attack: 0.002, decay: 0.02, sustain: 0.1, release: 0.058 },
+                modulation: { type: 'pitch', amount: 40, time: 0.04 }
+            },
+            BORDER_BOOP: {
+                waveform: 'sine',      // Clean boop when hitting arena wall
                 frequency: 440,        // A4 note
-                duration: 0.08,        // 80ms - shorter for less overlap
-                volume: 0.4,           // Reduced for gentler sound
-                envelope: { attack: 0.001, decay: 0.015, sustain: 0.15, release: 0.064 },
-                modulation: { type: 'pitch', amount: 80, time: 0.04 }  // Gentler pitch up
-            },
-            WINNER: {
-                waveform: 'square',    // Victory fanfare
-                frequency: 523,        // C5 note
-                duration: 1.5,         // 1.5 seconds
-                volume: 0.9,
-                envelope: { attack: 0.05, decay: 0.2, sustain: 0.8, release: 1.25 },
-                arpeggio: [523, 659, 784, 1047]  // C-E-G-C major chord arpeggio
-            },
-            CHARACTER_BOUNCE: {
-                waveform: 'triangle',  // Softer collision (ASMR-friendly)
-                frequency: 330,        // E4 note - slightly higher for distinction
-                duration: 0.09,        // 90ms
-                volume: 0.45,          // Reduced for gentler sound
-                envelope: { attack: 0.002, decay: 0.015, sustain: 0.12, release: 0.073 },
-                modulation: { type: 'pitch', amount: 60, time: 0.05 }  // Gentle pitch variation
+                duration: 0.06,
+                volume: 0.5,
+                envelope: { attack: 0.001, decay: 0.01, sustain: 0.08, release: 0.049 },
+                modulation: { type: 'pitch', amount: 100, time: 0.03 }
             },
             DEATH: {
-                waveform: 'sawtooth',  // Harsh defeat sound
-                frequency: 100,        // Low frequency
-                duration: 0.8,         // 800ms
+                waveform: 'sawtooth',
+                frequency: 100,
+                duration: 0.8,
                 volume: 0.7,
                 envelope: { attack: 0.01, decay: 0.1, sustain: 0.5, release: 0.69 },
-                modulation: { type: 'pitch', amount: -80, time: 0.8 }  // Pitch drop
+                modulation: { type: 'pitch', amount: -80, time: 0.8 }
             }
         },
         

@@ -33,61 +33,31 @@ class AudioManager {
     }
 
     /**
-     * Add a sword hitting player sound with variation based on damage/intensity
+     * 1. SWORD HIT PLAYER - when sword damages a character
      */
-    addSwordHitPlayer(timestamp, damage) {
-        // Vary pitch based on damage - higher damage = lower pitch (more impact)
-        const variation = 1.0 - (damage / 100) * 0.2; // Range: 0.8 to 1.0
-        const volume = 0.8 + (damage / 100) * 0.2;     // Range: 0.8 to 1.0
-        
-        this.addEvent('SWORD_HIT_PLAYER', timestamp, { 
-            volume, 
-            variation,
-            damage 
-        });
+    addSwordHit(timestamp) {
+        this.addEvent('SWORD_HIT', timestamp, { volume: 0.9, variation: 1.0 });
     }
 
     /**
-     * Add a sword clash sound (sword hitting sword)
+     * 2. SWORD CLASH - when two swords collide
      */
     addSwordClash(timestamp) {
-        // Random variation for metallic ring variety
-        const variation = 0.9 + Math.random() * 0.2; // Range: 0.9 to 1.1
-        
-        this.addEvent('SWORD_CLASH', timestamp, { 
-            volume: 0.85, 
-            variation
-        });
+        this.addEvent('SWORD_CLASH', timestamp, { volume: 0.85, variation: 1.0 });
     }
 
     /**
-     * Add a wall bounce sound with variation
+     * 3. BODY HIT BODY - when two character bodies collide
      */
-    addWallBounce(timestamp, velocity) {
-        // Vary pitch based on velocity
-        const variation = 0.8 + (Math.min(velocity, 20) / 20) * 0.4; // Range: 0.8 to 1.2
-        const volume = 0.4 + (Math.min(velocity, 20) / 20) * 0.4;     // Range: 0.4 to 0.8
-        
-        this.addEvent('WALL_BOUNCE', timestamp, { 
-            volume, 
-            variation,
-            velocity 
-        });
+    addBodyHit(timestamp) {
+        this.addEvent('BODY_HIT', timestamp, { volume: 0.6, variation: 1.0 });
     }
 
     /**
-     * Add character collision sound with velocity-based variation
+     * 4. BORDER BOOP - when character bounces off arena wall
      */
-    addCharacterBounce(timestamp, velocity = 8) {
-        // Vary pitch and volume based on velocity (softer for ASMR)
-        const variation = 0.85 + (Math.min(velocity, 20) / 20) * 0.3; // Range: 0.85 to 1.15
-        const volume = 0.35 + (Math.min(velocity, 20) / 20) * 0.25;   // Range: 0.35 to 0.6 (reduced)
-        
-        this.addEvent('CHARACTER_BOUNCE', timestamp, { 
-            volume, 
-            variation,
-            velocity 
-        });
+    addBorderBoop(timestamp) {
+        this.addEvent('BORDER_BOOP', timestamp, { volume: 0.5, variation: 1.0 });
     }
 
     /**
@@ -213,10 +183,7 @@ class AudioManager {
             return null;
         }
 
-        // Apply audio limiting for ASMR-like smoothness
-        this.applyAudioLimiting();
-
-        // Prepare audio files with variations
+        // Prepare audio files with variations (NO audio limiting - let all sounds through)
         await this.prepareAudioFiles();
 
         // Build FFmpeg filter complex
@@ -229,44 +196,6 @@ class AudioManager {
         };
     }
 
-    /**
-     * Apply audio limiting to prevent chaos and create ASMR-like smoothness
-     */
-    applyAudioLimiting() {
-        // Sort events by timestamp
-        this.audioEvents.sort((a, b) => a.timestamp - b.timestamp);
-        
-        // Apply volume ducking when too many sounds play at once
-        const windowSize = 100; // 100ms window
-        
-        for (let i = 0; i < this.audioEvents.length; i++) {
-            const event = this.audioEvents[i];
-            
-            // Count nearby events
-            let nearbyCount = 0;
-            for (let j = 0; j < this.audioEvents.length; j++) {
-                if (i !== j) {
-                    const timeDiff = Math.abs(this.audioEvents[j].timestamp - event.timestamp);
-                    if (timeDiff < windowSize) {
-                        nearbyCount++;
-                    }
-                }
-            }
-            
-            // Reduce volume when crowded (ASMR smoothing)
-            if (nearbyCount > 0) {
-                const duckingFactor = 1 / (1 + nearbyCount * 0.2); // Gentle ducking
-                event.volume *= duckingFactor;
-            }
-            
-            // Extra ducking for wall bounces during chaos
-            if (event.type === 'WALL_BOUNCE' && nearbyCount > 2) {
-                event.volume *= 0.6; // Additional reduction for wall bounces
-            }
-        }
-        
-        console.log('✨ Applied audio limiting for smooth ASMR experience');
-    }
 
     /**
      * Get statistics about audio events

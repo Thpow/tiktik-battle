@@ -202,7 +202,7 @@ class Character {
         }
     }
     
-    // Bounce off wall (circular boundary)
+    // Bounce off wall (circular boundary) - returns true if bounced
     bounceOffWall(centerX, centerY, arenaRadius) {
         const dx = this.position.x - centerX;
         const dy = this.position.y - centerY;
@@ -229,7 +229,10 @@ class Character {
             const pushBack = (distance + this.radius) - arenaRadius;
             this.position.x -= nx * pushBack;
             this.position.y -= ny * pushBack;
+            
+            return true; // Bounced
         }
+        return false; // No bounce
     }
     
     speedUpOnBounce() {

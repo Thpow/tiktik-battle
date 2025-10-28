@@ -64,6 +64,10 @@ class Battle {
         // Track last clash time between characters to prevent duplicate sounds
         this.lastClashTime = {};
         
+        // Track events for audio (reset each frame)
+        this.collisionEvents = [];
+        this.bounceEvents = [];
+        
         // Log initial state
         this.logEvent('battle_start', {
             arena: this.arenaShape,
@@ -143,6 +147,10 @@ class Battle {
     step(deltaTime) {
         this.currentTime += deltaTime;
         
+        // Clear event trackers for this frame
+        this.collisionEvents = [];
+        this.bounceEvents = [];
+        
         // Check if we're in a freeze frame
         if (this.currentFreezeFrame) {
             const elapsed = this.currentTime - this.currentFreezeFrame.time;
@@ -153,6 +161,9 @@ class Battle {
             }
         }
         
+        // Apply magnetism between characters
+        this.applyMagnetism();
+        
         // Update all characters
         this.characters.forEach(character => {
             if (!character.isDead) {
@@ -160,10 +171,17 @@ class Battle {
             }
         });
         
-        // Check wall collisions
+        // Check wall collisions and track bounces
         this.characters.forEach(character => {
             if (!character.isDead) {
-                character.bounceOffWall(this.arenaCenter.x, this.arenaCenter.y, this.arenaRadius);
+                const bounced = character.bounceOffWall(this.arenaCenter.x, this.arenaCenter.y, this.arenaRadius);
+                if (bounced) {
+                    this.bounceEvents.push({
+                        type: 'wall',
+                        timestamp: this.currentTime,
+                        characterId: character.id
+                    });
+                }
             }
         });
         
@@ -176,6 +194,14 @@ class Battle {
                 
                 if (this.characters[i].collidesWith(this.characters[j])) {
                     this.characters[i].bounceOffCharacter(this.characters[j]);
+                    
+                    // Track body collision event
+                    this.collisionEvents.push({
+                        type: 'character',
+                        timestamp: this.currentTime,
+                        character1: i,
+                        character2: j
+                    });
                 }
             }
         }
@@ -212,20 +238,55 @@ class Battle {
             }
         }
         
-        // Track health history
-        this.recordHealthState();
-        
-        // Check for battle end
+        // Check if battle is complete
         const aliveCharacters = this.characters.filter(c => !c.isDead);
         if (aliveCharacters.length <= 1) {
             this.isComplete = true;
-            this.winner = aliveCharacters[0]?.id || null;
+        }
+    }
+    
+    applyMagnetism() {
+        // Apply subtle magnetism to pull characters together for more interactions
+        for (let i = 0; i < this.characters.length; i++) {
+            if (this.characters[i].isDead) continue;
             
-            this.logEvent('battle_end', {
-                winner: this.winner,
-                duration: this.currentTime - this.startTime,
-                survivors: aliveCharacters.map(c => c.getState())
-            });
+            for (let j = i + 1; j < this.characters.length; j++) {
+                if (this.characters[j].isDead) continue;
+                
+                const char1 = this.characters[i];
+                const char2 = this.characters[j];
+                
+                const dx = char2.position.x - char1.position.x;
+                const dy = char2.position.y - char1.position.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                // Only apply magnetism within range
+                if (distance > 0 && distance < CHARACTER.MAGNETISM_RANGE) {
+                    // Calculate magnetism force (stronger when closer)
+                    const forceFactor = (1 - distance / CHARACTER.MAGNETISM_RANGE) * CHARACTER.MAGNETISM_STRENGTH;
+                    const forceX = (dx / distance) * forceFactor;
+                    const forceY = (dy / distance) * forceFactor;
+                    
+                    // Apply force to both characters (pull towards each other)
+                    char1.velocity.x += forceX;
+                    char1.velocity.y += forceY;
+                    char2.velocity.x -= forceX;
+                    char2.velocity.y -= forceY;
+                    
+                    // Cap velocity
+                    const vel1 = Math.sqrt(char1.velocity.x ** 2 + char1.velocity.y ** 2);
+                    if (vel1 > CHARACTER.MAX_VELOCITY) {
+                        char1.velocity.x = (char1.velocity.x / vel1) * CHARACTER.MAX_VELOCITY;
+                        char1.velocity.y = (char1.velocity.y / vel1) * CHARACTER.MAX_VELOCITY;
+                    }
+                    
+                    const vel2 = Math.sqrt(char2.velocity.x ** 2 + char2.velocity.y ** 2);
+                    if (vel2 > CHARACTER.MAX_VELOCITY) {
+                        char2.velocity.x = (char2.velocity.x / vel2) * CHARACTER.MAX_VELOCITY;
+                        char2.velocity.y = (char2.velocity.y / vel2) * CHARACTER.MAX_VELOCITY;
+                    }
+                }
+            }
         }
     }
     
@@ -307,9 +368,11 @@ class Battle {
             const result = target.takeDamage(damage, attacker.position, attackerId);
             
             if (result.hitAllowed) {
-                // Reverse sword directions on successful hit
-                attacker.reverseSwordDirection();
-                target.reverseSwordDirection();
+                // Reverse BOTH sword directions on successful hit
+                if (!attacker.swordDirection) attacker.swordDirection = 1;
+                if (!target.swordDirection) target.swordDirection = 1;
+                attacker.swordDirection *= -1;
+                target.swordDirection *= -1;
                 
                 // Only create freeze frame if it's a 1v1
                 const aliveCount = this.characters.filter(c => !c.isDead).length;
@@ -350,7 +413,7 @@ class Battle {
             // Check cooldown to prevent rapid repeated clashes
             const clashKey = `${Math.min(char1Id, char2Id)}_${Math.max(char1Id, char2Id)}`;
             const lastClash = this.lastClashTime[clashKey] || 0;
-            const clashCooldown = 200; // 200ms cooldown between clashes
+            const clashCooldown = 100; // 100ms cooldown (shorter at 60fps)
             
             if (this.currentTime - lastClash < clashCooldown) {
                 return; // Skip if too soon after last clash
@@ -358,7 +421,7 @@ class Battle {
             
             this.lastClashTime[clashKey] = this.currentTime;
             
-            // Don't reverse sword directions on clashes - only on player hits
+            // Don't reverse sword directions on clashes - only on player hits (prevents glitching)
             
             // Create freeze frame event for clash (no freeze, just for audio tracking)
             const midpointX = (char1.position.x + char2.position.x) / 2;

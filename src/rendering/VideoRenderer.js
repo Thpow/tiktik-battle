@@ -23,9 +23,6 @@ class VideoRenderer {
     this.freezeFrameActive = false;
     // Create new AudioManager for frame-accurate audio timing
     this.audioManager = new AudioManager(battleData.config.id);
-    this.lastWallBounceFrame = {}; // Track last wall bounce per character
-    this.lastCharacterBounceFrame = {}; // Track last collision per character pair
-    this.lastCharacterBounceGlobal = -1; // Track last character bounce globally
     this.zoomLevel = 1.0; // Current zoom level for 1v1
     this.targetZoom = 1.0; // Target zoom level
     this.is1v1 = false; // Track if current battle is 1v1
@@ -169,84 +166,32 @@ class VideoRenderer {
   }
   
   trackAudioEvents(prevState, currentState, timestamp, frame) {
-    // Track sword events (freeze frames)
+    // 1. SWORD HIT PLAYER - from freeze frames with damage
     if (currentState.freezeFrames && currentState.freezeFrames.length > prevState.freezeFrames?.length) {
       const newFreezeFrame = currentState.freezeFrames[currentState.freezeFrames.length - 1];
       
-      if (newFreezeFrame.type === 'swordHit') {
-        // Sword hit player
-        this.audioManager.addSwordHitPlayer(timestamp, newFreezeFrame.damage);
+      if (newFreezeFrame.type === 'swordHit' && newFreezeFrame.damage > 0) {
+        this.audioManager.addSwordHit(timestamp);
       } else if (newFreezeFrame.type === 'swordClash') {
-        // Sword hit sword
+        // 2. SWORD CLASH - swords hitting each other
         this.audioManager.addSwordClash(timestamp);
       }
     }
     
-    // Track character deaths
-    for (let i = 0; i < currentState.characters.length; i++) {
-      const prevChar = prevState.characters[i];
-      const currChar = currentState.characters[i];
-      
-      if (!prevChar.isDead && currChar.isDead) {
-        this.audioManager.addDeath(timestamp, currChar.id);
-      }
-    }
-    
-    // Track wall bounces by detecting when characters are at arena edge
-    const arenaCenter = { x: ARENA.WIDTH / 2, y: ARENA.HEIGHT / 2 };
-    const arenaRadius = ARENA.MIN_SIZE / 2;
-    
-    for (let i = 0; i < currentState.characters.length; i++) {
-      const char = currentState.characters[i];
-      if (char.isDead) continue;
-      
-      const distFromCenter = Math.sqrt(
-        Math.pow(char.position.x - arenaCenter.x, 2) +
-        Math.pow(char.position.y - arenaCenter.y, 2)
-      );
-      
-      // Check if at wall boundary
-      if (distFromCenter + CHARACTER.RADIUS >= arenaRadius - 5) {
-        // Prevent duplicate sounds (only play if not played recently)
-        const lastBounce = this.lastWallBounceFrame[i] || -100;
-        if (frame - lastBounce > 8) { // At least 8 frames apart (~133ms at 60fps)
-          const velocity = Math.sqrt(char.velocity.x ** 2 + char.velocity.y ** 2);
-          this.audioManager.addWallBounce(timestamp, velocity);
-          this.lastWallBounceFrame[i] = frame;
+    // 3. BODY HIT BODY - from collision events
+    if (currentState.collisionEvents && currentState.collisionEvents.length > 0) {
+      for (const collision of currentState.collisionEvents) {
+        if (collision.type === 'character' && collision.timestamp >= prevState.timestamp) {
+          this.audioManager.addBodyHit(timestamp);
         }
       }
     }
     
-    // Track character collisions
-    for (let i = 0; i < currentState.characters.length; i++) {
-      if (currentState.characters[i].isDead) continue;
-      
-      for (let j = i + 1; j < currentState.characters.length; j++) {
-        if (currentState.characters[j].isDead) continue;
-        
-        const char1 = currentState.characters[i];
-        const char2 = currentState.characters[j];
-        
-        const dx = char1.position.x - char2.position.x;
-        const dy = char1.position.y - char2.position.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        
-        if (distance < (CHARACTER.RADIUS * 2 + 5)) {
-          // Prevent duplicate sounds - track per pair
-          const pairKey = `${i}_${j}`;
-          const lastPairBounce = this.lastCharacterBounceFrame[pairKey] || -100;
-          const globalLastBounce = this.lastCharacterBounceGlobal || -100;
-          
-          // Require both pair-specific and global cooldown
-          if (frame - lastPairBounce > 15 && frame - globalLastBounce > 5) {
-            const velocity1 = Math.sqrt(char1.velocity.x ** 2 + char1.velocity.y ** 2);
-            const velocity2 = Math.sqrt(char2.velocity.x ** 2 + char2.velocity.y ** 2);
-            const avgVelocity = (velocity1 + velocity2) / 2;
-            
-            this.audioManager.addCharacterBounce(timestamp, avgVelocity);
-            this.lastCharacterBounceFrame[pairKey] = frame;
-            this.lastCharacterBounceGlobal = frame;
-          }
+    // 4. BALL HIT BORDER - from bounce events
+    if (currentState.bounceEvents && currentState.bounceEvents.length > 0) {
+      for (const bounce of currentState.bounceEvents) {
+        if (bounce.type === 'wall' && bounce.timestamp >= prevState.timestamp) {
+          this.audioManager.addBorderBoop(timestamp);
         }
       }
     }
